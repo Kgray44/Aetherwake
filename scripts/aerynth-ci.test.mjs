@@ -77,6 +77,56 @@ test('required gate rejects a failed, cancelled, skipped or missing job and acce
   assert.equal(repaired.report.windowsReports, 'passed');
 });
 
+test('Actions timings report invalid or backwards intervals as null', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'aerynth-ci-timings-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const input = join(directory, 'jobs.json');
+  const output = join(directory, 'timings.json');
+  writeFileSync(input, JSON.stringify([{ jobs: [
+    {
+      name: 'Normal verification', conclusion: 'success', run_attempt: 1,
+      created_at: '2026-12-01T00:00:00Z',
+      started_at: '2026-12-01T00:00:10Z',
+      completed_at: '2026-12-01T00:00:30Z',
+      steps: [
+        { name: 'Setup', started_at: '2026-12-01T00:00:10Z', completed_at: '2026-12-01T00:00:10Z' },
+        { name: 'Verify', started_at: '2026-12-01T00:00:10Z', completed_at: '2026-12-01T00:00:30Z' },
+      ],
+    },
+    {
+      name: 'Inconsistent verification', conclusion: 'success', run_attempt: 1,
+      created_at: '2026-12-01T00:00:40Z',
+      started_at: '2026-12-01T00:00:25Z',
+      completed_at: '2026-12-01T00:00:20Z',
+      steps: [
+        { name: 'Backwards step', started_at: '2026-12-01T00:00:25Z', completed_at: '2026-12-01T00:00:20Z' },
+        { name: 'Invalid step', started_at: 'invalid', completed_at: '2026-12-01T00:00:20Z' },
+      ],
+    },
+  ] }]));
+
+  const timings = fileURLToPath(new URL('./aerynth-ci-timings.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [timings, input, output], {
+    env: { ...process.env, GITHUB_SHA: 'fixture-revision', GITHUB_RUN_ATTEMPT: '1' },
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(readFileSync(output, 'utf8'));
+  assert.equal(report.schema, 'aerynth.ci-timings@1');
+  assert.equal(report.parallelWallSeconds, 20);
+  assert.equal(report.lastFinishingJob, 'Normal verification');
+  assert.deepEqual(report.jobs.map(job => ({
+    name: job.name,
+    queueSeconds: job.queueSeconds,
+    runSeconds: job.runSeconds,
+    stepSeconds: job.steps.map(step => step.runSeconds),
+  })), [
+    { name: 'Normal verification', queueSeconds: 10, runSeconds: 20, stepSeconds: [0, 20] },
+    { name: 'Inconsistent verification', queueSeconds: null, runSeconds: null, stepSeconds: [null, null] },
+  ]);
+});
+
 test('Node reporter identifies failing and skipped tests without serializing error messages', t => {
   const directory = mkdtempSync(join(tmpdir(), 'aerynth-ci-reporter-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
