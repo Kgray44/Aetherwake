@@ -2,7 +2,11 @@ import { readFileSync, writeFileSync } from 'node:fs';
 
 const [input, output] = process.argv.slice(2);
 const pages = JSON.parse(readFileSync(input, 'utf8'));
-const duration = (start, end) => start && end ? (Date.parse(end) - Date.parse(start)) / 1000 : null;
+const duration = (start, end) => {
+  if (!start || !end) return null;
+  const seconds = (Date.parse(end) - Date.parse(start)) / 1000;
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+};
 const jobs = pages.flatMap(page => page.jobs)
   .filter(job => job.name !== 'Aerynth required checks')
   .map(job => ({
