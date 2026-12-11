@@ -212,10 +212,6 @@ test('Actions timings reject an incomplete verification job alongside the comple
   assert.throws(() => lstatSync(output), { code: 'ENOENT' });
 });
 
-test('ECC_LANDED_RECEIPT_CANARY', () => {
-  assert.notEqual(process.env.GITHUB_ACTIONS, 'true', 'ECC_LANDED_RECEIPT_CANARY: intentional native CI failure');
-});
-
 test('Node reporter identifies failing and skipped tests without serializing error messages', t => {
   const directory = mkdtempSync(join(tmpdir(), 'aerynth-ci-reporter-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
