@@ -177,6 +177,46 @@ test('Actions timings exclude the aggregate job and span multiple response pages
   assert.equal(report.lastFinishingJob, 'Windows verification');
 });
 
+test('Actions timings retain unfinished jobs without extending the completed job span', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'aerynth-ci-timings-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const input = join(directory, 'jobs.json');
+  const output = join(directory, 'timings.json');
+  writeFileSync(input, JSON.stringify([{ jobs: [
+    {
+      name: 'Unfinished verification', run_attempt: 1,
+      started_at: '2026-12-01T00:00:05Z',
+      completed_at: null,
+      steps: [{ name: 'Unfinished step', started_at: '2026-12-01T00:00:05Z' }],
+    },
+    {
+      name: 'Completed verification', conclusion: 'success', run_attempt: 1,
+      created_at: '2026-12-01T00:00:10Z',
+      started_at: '2026-12-01T00:00:20Z',
+      completed_at: '2026-12-01T00:00:50Z',
+      steps: [{ name: 'Verify', started_at: '2026-12-01T00:00:25Z', completed_at: '2026-12-01T00:00:50Z' }],
+    },
+  ] }]));
+
+  const timings = fileURLToPath(new URL('./aerynth-ci-timings.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [timings, input, output], {
+    env: { ...process.env, GITHUB_SHA: 'fixture-revision', GITHUB_RUN_ATTEMPT: '1' },
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(readFileSync(output, 'utf8'));
+  assert.equal(report.parallelWallSeconds, 30);
+  assert.equal(report.lastFinishingJob, 'Completed verification');
+  assert.deepEqual(report.jobs.map(({ name, queueSeconds, runSeconds, steps }) => ({
+    name, queueSeconds, runSeconds, stepSeconds: steps.map(step => step.runSeconds),
+  })), [
+    { name: 'Unfinished verification', queueSeconds: null, runSeconds: null, stepSeconds: [null] },
+    { name: 'Completed verification', queueSeconds: 10, runSeconds: 30, stepSeconds: [25] },
+  ]);
+});
+
 test('Node reporter identifies failing and skipped tests without serializing error messages', t => {
   const directory = mkdtempSync(join(tmpdir(), 'aerynth-ci-reporter-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -203,4 +243,8 @@ test('Node reporter identifies failing and skipped tests without serializing err
   assert.ok(data.tests.some(entry => entry.name === 'failed synthetic scenario' && entry.status === 'failed'));
   assert.ok(data.tests.some(entry => entry.name === 'skipped synthetic scenario' && entry.status === 'skipped'));
   assert.ok(data.tests.some(entry => entry.name === 'suite with failed teardown' && entry.status === 'failed'));
+});
+
+test('ECC_LANDED_RECEIPT_CANARY', () => {
+  assert.notEqual(process.env.GITHUB_ACTIONS, 'true', 'Intentional initial ECC candidate failure in GitHub Actions');
 });
