@@ -204,7 +204,3 @@ test('Node reporter identifies failing and skipped tests without serializing err
   assert.ok(data.tests.some(entry => entry.name === 'skipped synthetic scenario' && entry.status === 'skipped'));
   assert.ok(data.tests.some(entry => entry.name === 'suite with failed teardown' && entry.status === 'failed'));
 });
-
-test('ECC_SAME_PR_TRIAL', () => {
-  assert.notEqual(process.env.GITHUB_ACTIONS, 'true', 'Intentional first-attempt failure for the same-PR repair trial');
-});
