@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -177,6 +177,39 @@ test('Actions timings exclude the aggregate job and span multiple response pages
   assert.equal(report.lastFinishingJob, 'Windows verification');
 });
 
+test('Actions timings reject jobs with no completed verification and write no report', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'aerynth-ci-timings-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const input = join(directory, 'jobs.json');
+  const output = join(directory, 'timings.json');
+  writeFileSync(input, JSON.stringify([{ jobs: [
+    {
+      name: 'Linux verification', conclusion: null, run_attempt: 1,
+      created_at: '2026-12-01T00:00:00Z',
+      started_at: '2026-12-01T00:00:10Z',
+      completed_at: null,
+      steps: [],
+    },
+    {
+      name: 'Aerynth required checks', conclusion: 'success', run_attempt: 1,
+      created_at: '2026-12-01T00:00:00Z',
+      started_at: '2026-12-01T00:00:30Z',
+      completed_at: '2026-12-01T00:00:40Z',
+      steps: [],
+    },
+  ] }]));
+
+  const timings = fileURLToPath(new URL('./aerynth-ci-timings.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [timings, input, output], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Error: No completed verification jobs in workflow timing response/);
+  assert.equal(existsSync(output), false);
+});
+
 test('Node reporter identifies failing and skipped tests without serializing error messages', t => {
   const directory = mkdtempSync(join(tmpdir(), 'aerynth-ci-reporter-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -203,4 +236,8 @@ test('Node reporter identifies failing and skipped tests without serializing err
   assert.ok(data.tests.some(entry => entry.name === 'failed synthetic scenario' && entry.status === 'failed'));
   assert.ok(data.tests.some(entry => entry.name === 'skipped synthetic scenario' && entry.status === 'skipped'));
   assert.ok(data.tests.some(entry => entry.name === 'suite with failed teardown' && entry.status === 'failed'));
+});
+
+test('ECC_LANDED_RECEIPT_CANARY', () => {
+  assert.notEqual(process.env.GITHUB_ACTIONS, 'true', 'ECC_LANDED_RECEIPT_CANARY: intentional native CI failure');
 });
