@@ -127,6 +127,56 @@ test('Actions timings report invalid or backwards intervals as null', t => {
   ]);
 });
 
+test('Actions timings exclude the aggregate job and span multiple response pages', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'aerynth-ci-timings-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const input = join(directory, 'jobs.json');
+  const output = join(directory, 'timings.json');
+  writeFileSync(input, JSON.stringify([
+    { jobs: [
+      {
+        name: 'Aerynth required checks', conclusion: 'success', run_attempt: 1,
+        created_at: '2026-12-01T00:00:00Z',
+        started_at: '2026-12-01T00:00:05Z',
+        completed_at: '2026-12-01T00:02:00Z',
+        steps: [],
+      },
+      {
+        name: 'Linux verification', conclusion: 'success', run_attempt: 1,
+        created_at: '2026-12-01T00:00:00Z',
+        started_at: '2026-12-01T00:00:10Z',
+        completed_at: '2026-12-01T00:00:30Z',
+        steps: [],
+      },
+    ] },
+    { jobs: [
+      {
+        name: 'Windows verification', conclusion: 'success', run_attempt: 1,
+        created_at: '2026-12-01T00:00:05Z',
+        started_at: '2026-12-01T00:00:20Z',
+        completed_at: '2026-12-01T00:00:50Z',
+        steps: [],
+      },
+    ] },
+  ]));
+
+  const timings = fileURLToPath(new URL('./aerynth-ci-timings.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [timings, input, output], {
+    env: { ...process.env, GITHUB_SHA: 'fixture-revision', GITHUB_RUN_ATTEMPT: '1' },
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(readFileSync(output, 'utf8'));
+  assert.deepEqual(report.jobs.map(({ name, queueSeconds, runSeconds }) => ({ name, queueSeconds, runSeconds })), [
+    { name: 'Linux verification', queueSeconds: 10, runSeconds: 20 },
+    { name: 'Windows verification', queueSeconds: 15, runSeconds: 30 },
+  ]);
+  assert.equal(report.parallelWallSeconds, 40);
+  assert.equal(report.lastFinishingJob, 'Windows verification');
+});
+
 test('Node reporter identifies failing and skipped tests without serializing error messages', t => {
   const directory = mkdtempSync(join(tmpdir(), 'aerynth-ci-reporter-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
