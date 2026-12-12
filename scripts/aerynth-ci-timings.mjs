@@ -25,7 +25,18 @@ function duration(start, end) {
   const precision = Math.max(start.fraction.length, end.fraction.length);
   const wholeSeconds = BigInt(end.seconds - start.seconds) * 10n ** BigInt(precision);
   const fraction = BigInt(end.fraction.padEnd(precision, '0')) - BigInt(start.fraction.padEnd(precision, '0'));
-  return Number(`${wholeSeconds + fraction}e-${precision}`);
+  return { units: wholeSeconds + fraction, precision };
+}
+
+function compareDurations(first, second) {
+  const precision = Math.max(first.precision, second.precision);
+  const firstUnits = first.units * 10n ** BigInt(precision - first.precision);
+  const secondUnits = second.units * 10n ** BigInt(precision - second.precision);
+  return firstUnits - secondUnits;
+}
+
+function secondsForReport(measurement) {
+  return measurement === null ? null : Number(`${measurement.units}e-${measurement.precision}`);
 }
 
 const timings = pages.flatMap(page => page.jobs)
@@ -35,14 +46,14 @@ const timings = pages.flatMap(page => page.jobs)
     const finish = parseTimestamp(job.completed_at);
     return {
       status: job.status, start, finish,
+      queue: duration(parseTimestamp(job.created_at), start),
+      execution: duration(start, finish),
       report: {
         name: job.name, conclusion: job.conclusion, attempt: job.run_attempt,
         queuedAt: job.created_at, startedAt: job.started_at, completedAt: job.completed_at,
-        queueSeconds: duration(parseTimestamp(job.created_at), start),
-        runSeconds: duration(start, finish),
         steps: job.steps.map(step => ({
           name: step.name, conclusion: step.conclusion,
-          runSeconds: duration(parseTimestamp(step.started_at), parseTimestamp(step.completed_at)),
+          runSeconds: secondsForReport(duration(parseTimestamp(step.started_at), parseTimestamp(step.completed_at))),
         })),
       },
     };
@@ -52,32 +63,36 @@ if (!completed.length) throw new Error('No completed verification jobs in workfl
 
 function longestTiming(field) {
   let longest = null;
-  for (const { report: job } of completed) {
-    const seconds = job[field];
-    if (seconds === null) continue;
-    if (!longest || seconds > longest.seconds || (seconds === longest.seconds && job.name < longest.job)) {
-      longest = { job: job.name, seconds };
+  for (const job of completed) {
+    const measurement = job[field];
+    if (measurement === null) continue;
+    const order = longest ? compareDurations(measurement, longest.measurement) : 1n;
+    if (order > 0n || (order === 0n && job.report.name < longest.job)) {
+      longest = { job: job.report.name, measurement };
     }
   }
-  return longest;
+  return longest && { job: longest.job, seconds: secondsForReport(longest.measurement) };
 }
 
 let firstStart = null;
 let lastFinish = null;
 for (const job of completed) {
-  if (job.report.runSeconds === null) continue;
+  if (job.execution === null) continue;
   if (!firstStart || compareTimestamps(job.start, firstStart) < 0) firstStart = job.start;
   const finishOrder = lastFinish ? compareTimestamps(job.finish, lastFinish.finish) : 1;
   if (finishOrder > 0 || (finishOrder === 0 && job.report.name < lastFinish.report.name)) lastFinish = job;
 }
 
-const parallelWallSeconds = duration(firstStart, lastFinish?.finish);
+const parallelWallSeconds = secondsForReport(duration(firstStart, lastFinish?.finish));
 const lastFinishingJob = lastFinish?.report.name ?? null;
-const longestQueueWait = longestTiming('queueSeconds');
-const longestExecution = longestTiming('runSeconds');
+const longestQueueWait = longestTiming('queue');
+const longestExecution = longestTiming('execution');
+const jobs = timings.map(({ report: { steps, ...job }, queue, execution }) => ({
+  ...job, queueSeconds: secondsForReport(queue), runSeconds: secondsForReport(execution), steps,
+}));
 const report = { schema: 'aerynth.ci-timings@1', revision: process.env.GITHUB_SHA,
   runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT), parallelWallSeconds, lastFinishingJob,
-  jobs: timings.map(job => job.report), longestQueueWait, longestExecution };
+  jobs, longestQueueWait, longestExecution };
 writeFileSync(output, JSON.stringify(report, null, 2) + '\n');
 console.log(parallelWallSeconds === null
   ? 'Verification job span and last finishing job: unknown.'

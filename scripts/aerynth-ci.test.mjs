@@ -239,6 +239,27 @@ test('Actions timings recognize equal instants and break ties independently of p
   }
 });
 
+test('Actions timings rank exact durations across pages before rounding for output', t => {
+  const fixture = timingFixture(t);
+  const pages = [
+    ['Alpha verification', '00Z', '01Z', '02Z'],
+    ['Zulu queue verification', '00Z', '01.00000000000000001Z', '02.00000000000000001Z'],
+    ['Zulu execution verification', '00Z', '01Z', '02.000000000000000001Z'],
+  ].map(([name, created, started, completed]) => ({ jobs: [{
+    name, status: 'completed', created_at: `2026-12-01T00:00:${created}`,
+    started_at: `2026-12-01T00:00:${started}`, completed_at: `2026-12-01T00:00:${completed}`, steps: [],
+  }] }));
+
+  for (const orderedPages of [pages, pages.toReversed()]) {
+    const { report, stdout } = fixture.read(orderedPages);
+    assert.deepEqual(report.jobs.map(({ queueSeconds, runSeconds }) => [queueSeconds, runSeconds]), [[1, 1], [1, 1], [1, 1]]);
+    assert.deepEqual(report.longestQueueWait, { job: 'Zulu queue verification', seconds: 1 });
+    assert.deepEqual(report.longestExecution, { job: 'Zulu execution verification', seconds: 1 });
+    assert.match(stdout, /Longest runner queue wait: Zulu queue verification \(1s\)/);
+    assert.match(stdout, /Longest execution time: Zulu execution verification \(1s\)/);
+  }
+});
+
 test('Actions timings reject an incomplete verification job alongside the completed aggregate', t => {
   const { run, output } = timingFixture(t);
   const result = run([{ jobs: [
