@@ -77,42 +77,67 @@ test('required gate rejects a failed, cancelled, skipped or missing job and acce
   assert.equal(repaired.report.windowsReports, 'passed');
 });
 
-test('Actions timings report invalid or backwards intervals as null', t => {
+function timingFixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'aerynth-ci-timings-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const input = join(directory, 'jobs.json');
   const output = join(directory, 'timings.json');
-  writeFileSync(input, JSON.stringify([{ jobs: [
+  const timings = fileURLToPath(new URL('./aerynth-ci-timings.mjs', import.meta.url));
+  const run = pages => {
+    writeFileSync(input, JSON.stringify(pages));
+    const result = spawnSync(process.execPath, [timings, input, output], {
+      cwd: directory,
+      env: { ...process.env, GITHUB_SHA: 'fixture-revision', GITHUB_RUN_ATTEMPT: '1' },
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.ifError(result.error);
+    return result;
+  };
+  return {
+    output, run,
+    read(pages) {
+      const result = run(pages);
+      assert.equal(result.status, 0, result.stderr);
+      return { report: JSON.parse(readFileSync(output, 'utf8')), stdout: result.stdout };
+    },
+  };
+}
+
+test('Actions timings report invalid or backwards intervals as null', t => {
+  const { report } = timingFixture(t).read([{ jobs: [
     {
-      name: 'Normal verification', conclusion: 'success', run_attempt: 1,
+      name: 'Normal verification', status: 'completed', conclusion: 'success', run_attempt: 1,
       created_at: '2026-12-01T00:00:00Z',
       started_at: '2026-12-01T00:00:10Z',
       completed_at: '2026-12-01T00:00:30Z',
       steps: [
-        { name: 'Setup', started_at: '2026-12-01T00:00:10Z', completed_at: '2026-12-01T00:00:10Z' },
+        { name: 'Setup', started_at: '2026-12-01T00:00:10.00000Z', completed_at: '2026-12-01T01:00:10.0+01:00' },
         { name: 'Verify', started_at: '2026-12-01T00:00:10Z', completed_at: '2026-12-01T00:00:30Z' },
       ],
     },
     {
-      name: 'Inconsistent verification', conclusion: 'success', run_attempt: 1,
+      name: 'Inconsistent verification', status: 'completed', conclusion: 'success', run_attempt: 1,
       created_at: '2026-12-01T00:00:40Z',
       started_at: '2026-12-01T00:00:25Z',
       completed_at: '2026-12-01T00:00:20Z',
       steps: [
         { name: 'Backwards step', started_at: '2026-12-01T00:00:25Z', completed_at: '2026-12-01T00:00:20Z' },
         { name: 'Invalid step', started_at: 'invalid', completed_at: '2026-12-01T00:00:20Z' },
+        { name: 'Impossible date', started_at: '2026-11-31T00:00:20Z', completed_at: '2026-12-01T00:00:20Z' },
       ],
     },
-  ] }]));
-
-  const timings = fileURLToPath(new URL('./aerynth-ci-timings.mjs', import.meta.url));
-  const result = spawnSync(process.execPath, [timings, input, output], {
-    env: { ...process.env, GITHUB_SHA: 'fixture-revision', GITHUB_RUN_ATTEMPT: '1' },
-    encoding: 'utf8',
-    windowsHide: true,
-  });
-  assert.equal(result.status, 0, result.stderr);
-  const report = JSON.parse(readFileSync(output, 'utf8'));
+    {
+      name: 'Reversed sub-millisecond intervals', status: 'completed',
+      created_at: '2026-12-01T00:00:25.0009Z',
+      started_at: '2026-12-01T00:00:25.0008Z',
+      completed_at: '2026-12-01T00:00:25.0007Z',
+      steps: [
+        { name: 'Reversed', started_at: '2026-12-01T00:00:25.0008Z', completed_at: '2026-12-01T00:00:25.0007Z' },
+        { name: 'Forward', started_at: '2026-12-01T00:00:25.0007Z', completed_at: '2026-12-01T00:00:25.0008Z' },
+      ],
+    },
+  ] }]);
   assert.equal(report.schema, 'aerynth.ci-timings@1');
   assert.equal(report.parallelWallSeconds, 20);
   assert.equal(report.lastFinishingJob, 'Normal verification');
@@ -123,27 +148,24 @@ test('Actions timings report invalid or backwards intervals as null', t => {
     stepSeconds: job.steps.map(step => step.runSeconds),
   })), [
     { name: 'Normal verification', queueSeconds: 10, runSeconds: 20, stepSeconds: [0, 20] },
-    { name: 'Inconsistent verification', queueSeconds: null, runSeconds: null, stepSeconds: [null, null] },
+    { name: 'Inconsistent verification', queueSeconds: null, runSeconds: null, stepSeconds: [null, null, null] },
+    { name: 'Reversed sub-millisecond intervals', queueSeconds: null, runSeconds: null, stepSeconds: [null, 0.0001] },
   ]);
 });
 
 test('Actions timings exclude the aggregate job and span multiple response pages', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'aerynth-ci-timings-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const input = join(directory, 'jobs.json');
-  const output = join(directory, 'timings.json');
-  writeFileSync(input, JSON.stringify([
+  const { report, stdout } = timingFixture(t).read([
     { jobs: [
       {
-        name: 'Aerynth required checks', conclusion: 'success', run_attempt: 1,
+        name: 'Aerynth required checks', status: 'completed', conclusion: 'success', run_attempt: 1,
         created_at: '2026-12-01T00:00:00Z',
-        started_at: '2026-12-01T00:00:05Z',
+        started_at: '2026-12-01T00:00:45Z',
         completed_at: '2026-12-01T00:02:00Z',
         steps: [],
       },
       {
-        name: 'Linux verification', conclusion: 'success', run_attempt: 1,
-        created_at: '2026-12-01T00:00:00Z',
+        name: 'Linux verification', status: 'completed', conclusion: 'success', run_attempt: 1,
+        created_at: '2026-11-30T23:59:50Z',
         started_at: '2026-12-01T00:00:10Z',
         completed_at: '2026-12-01T00:00:30Z',
         steps: [],
@@ -151,43 +173,80 @@ test('Actions timings exclude the aggregate job and span multiple response pages
     ] },
     { jobs: [
       {
-        name: 'Windows verification', conclusion: 'success', run_attempt: 1,
+        name: 'Windows verification', status: 'completed', conclusion: 'success', run_attempt: 1,
         created_at: '2026-12-01T00:00:05Z',
         started_at: '2026-12-01T00:00:20Z',
         completed_at: '2026-12-01T00:00:50Z',
         steps: [],
       },
     ] },
-  ]));
-
-  const timings = fileURLToPath(new URL('./aerynth-ci-timings.mjs', import.meta.url));
-  const result = spawnSync(process.execPath, [timings, input, output], {
-    env: { ...process.env, GITHUB_SHA: 'fixture-revision', GITHUB_RUN_ATTEMPT: '1' },
-    encoding: 'utf8',
-    windowsHide: true,
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  const report = JSON.parse(readFileSync(output, 'utf8'));
+  ]);
   assert.deepEqual(report.jobs.map(({ name, queueSeconds, runSeconds }) => ({ name, queueSeconds, runSeconds })), [
-    { name: 'Linux verification', queueSeconds: 10, runSeconds: 20 },
+    { name: 'Linux verification', queueSeconds: 20, runSeconds: 20 },
     { name: 'Windows verification', queueSeconds: 15, runSeconds: 30 },
   ]);
   assert.equal(report.parallelWallSeconds, 40);
   assert.equal(report.lastFinishingJob, 'Windows verification');
+  assert.equal(report.revision, 'fixture-revision');
+  assert.equal(report.runAttempt, 1);
+  assert.deepEqual(report.longestQueueWait, { job: 'Linux verification', seconds: 20 });
+  assert.deepEqual(report.longestExecution, { job: 'Windows verification', seconds: 30 });
+  assert.match(stdout, /Longest runner queue wait: Linux verification \(20s\)/);
+  assert.match(stdout, /Longest execution time: Windows verification \(30s\)/);
+});
+
+test('Actions timings report available dimensions independently for completed jobs', t => {
+  const fixture = timingFixture(t);
+  const start = '2026-12-01T00:00:10Z';
+  const jobs = [
+    { name: 'Queue only', status: 'completed', created_at: '2026-12-01T00:00:00Z', started_at: start, completed_at: null, steps: [] },
+    { name: 'Execution only', status: 'completed', created_at: null, started_at: start, completed_at: '2026-12-01T00:00:30Z', steps: [] },
+    { name: 'Missing start', status: 'completed', created_at: start, started_at: null, completed_at: start, steps: [] },
+  ];
+  const unfinished = { name: 'Still running', status: 'in_progress', created_at: '2026-11-30T23:00:00Z',
+    started_at: start, completed_at: '2026-12-01T01:00:00Z', steps: [] };
+  const expected = [
+    [{ job: 'Queue only', seconds: 10 }, null],
+    [null, { job: 'Execution only', seconds: 20 }],
+    [null, null],
+  ];
+  for (const [index, job] of jobs.entries()) {
+    const { report, stdout } = fixture.read([{ jobs: [job, unfinished] }]);
+    assert.deepEqual([report.longestQueueWait, report.longestExecution], expected[index]);
+    assert.deepEqual(report.jobs.map(entry => entry.name), [job.name, unfinished.name]);
+    if (!expected[index][0]) assert.match(stdout, /Longest runner queue wait: unknown/);
+    if (!expected[index][1]) {
+      assert.match(stdout, /Longest execution time: unknown/);
+      assert.equal(report.parallelWallSeconds, null);
+      assert.equal(report.lastFinishingJob, null);
+    }
+  }
+});
+
+test('Actions timings recognize equal instants and break ties independently of page order', t => {
+  const fixture = timingFixture(t);
+  const pages = ['Zulu verification', 'Alpha verification'].map(name => ({ jobs: [{
+    name, status: 'completed', created_at: '2026-12-01T01:00:00.123400+01:00',
+    started_at: '2026-12-01T00:00:00.1234Z', completed_at: '2026-11-30T23:00:00.12340-01:00', steps: [],
+  }] }));
+  for (const orderedPages of [pages, pages.toReversed()]) {
+    const { report } = fixture.read(orderedPages);
+    const expected = { job: 'Alpha verification', seconds: 0 };
+    assert.deepEqual(report.longestQueueWait, expected);
+    assert.deepEqual(report.longestExecution, expected);
+    assert.equal(report.parallelWallSeconds, 0);
+    assert.equal(report.lastFinishingJob, 'Alpha verification');
+  }
 });
 
 test('Actions timings reject an incomplete verification job alongside the completed aggregate', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'aerynth-ci-timings-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const input = join(directory, 'jobs.json');
-  const output = join(directory, 'timings.json');
-  writeFileSync(input, JSON.stringify([{ jobs: [
+  const { run, output } = timingFixture(t);
+  const result = run([{ jobs: [
     {
       name: 'Linux verification', status: 'in_progress', conclusion: null, run_attempt: 1,
       created_at: '2026-12-01T00:00:00Z',
       started_at: '2026-12-01T00:00:10Z',
-      completed_at: null,
+      completed_at: '2026-12-01T00:01:00Z',
       steps: [],
     },
     {
@@ -197,16 +256,7 @@ test('Actions timings reject an incomplete verification job alongside the comple
       completed_at: '2026-12-01T00:00:30Z',
       steps: [],
     },
-  ] }]));
-
-  const timings = fileURLToPath(new URL('./aerynth-ci-timings.mjs', import.meta.url));
-  const result = spawnSync(process.execPath, [timings, input, output], {
-    cwd: directory,
-    env: { ...process.env, GITHUB_SHA: 'fixture-revision', GITHUB_RUN_ATTEMPT: '1' },
-    encoding: 'utf8',
-    windowsHide: true,
-  });
-  assert.ifError(result.error);
+  ] }]);
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /^Error: No completed verification jobs in workflow timing response\r?$/m);
   assert.throws(() => lstatSync(output), { code: 'ENOENT' });
