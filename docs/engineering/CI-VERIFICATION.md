@@ -37,6 +37,24 @@ The backend-only Windows job first runs `mission-api-planning.test.mts`, `missio
 
 The recorded run spent 31m16s in the Windows backend group. The four-lane model estimates 15m30s of backend work per Windows job at similar test speeds. The second job repeats checkout, Node setup and installs, about 41 seconds in the recorded run, and needs a second Windows runner. The full pre-acceptance path took 117 seconds. Using that larger setup allowance, the added runner can start about 20 minutes after the first and still finish before the prior Windows baseline. Linux queued for about 112 minutes on that run and controlled the overall completion time. These are model estimates pending hosted verification.
 
+## Diagnose CI queue wait versus execution
+
+In the workflow run, open the `Aerynth required checks` job summary or download `aerynth-gate-${{ github.run_attempt }}` and inspect `aerynth-timings.json` (schema `aerynth.ci-timings@1`). The [workflow](../../.github/workflows/integrated-backend.yml) writes it at `${{ runner.temp }}/aerynth-timings.json` and retains the artifact for 14 days. Its `Record job and step timings` step feeds paginated job responses to the [timing CLI](../../scripts/aerynth-ci-timings.mjs) and appends stdout to `GITHUB_STEP_SUMMARY`. Check `revision` and `runAttempt` before comparing reports.
+
+| Human-readable summary | JSON field | Meaning |
+| --- | --- | --- |
+| `Longest runner queue wait` | `longestQueueWait: { job, seconds }` | Largest valid `created_at` to `started_at` interval among completed jobs. This measures waiting before execution, not test runtime. |
+| `Longest execution time` | `longestExecution: { job, seconds }` | Largest valid `started_at` to `completed_at` interval among completed jobs, including setup, installs, builds and tests. Its winner can differ from the queue winner. |
+| `Verification jobs spanned ...s from first start to final completion. Last to finish was ...` | `parallelWallSeconds`, `lastFinishingJob` | Earliest start to latest completion among completed jobs with valid execution intervals, plus the last finisher's name; not necessarily the longest-running job. |
+
+The exact aggregate name `Aerynth required checks` is excluded from the job list and all timing summaries. Other jobs appear in `jobs` with `name`, `conclusion`, `attempt`, `queuedAt`, `startedAt`, `completedAt`, `queueSeconds`, `runSeconds` and `steps` (`name`, `conclusion`, `runSeconds`). Longest durations are ranked before conversion to report numbers; exact ties select the alphabetically earlier job name. Neither summary requires a successful conclusion.
+
+Missing, malformed or backwards timestamp intervals yield JSON `null`, not zero. Each dimension is evaluated independently: a job can have known execution and unknown queue time. A longest-duration field is `null` and prints `unknown` when no completed job has a valid interval for that dimension. With no valid completed execution interval, the span and last finisher are `null` and print `Verification job span and last finishing job: unknown.` Equal valid endpoints yield measured `0`. With no completed non-aggregate jobs at all, the CLI errors instead of producing a report. Timing collection is best-effort (`continue-on-error: true`); a missing timing file is not evidence of zero wait or a passing gate. Inspect that step's log for collection failures.
+
+**Illustrative triage, not observed measurements:** suppose Linux queues for 1,800 seconds and executes for 120 seconds, while Windows queues for 30 seconds and executes for 600 seconds. Linux is the queue winner; investigate runner availability and competing jobs/concurrency limits for its runner label before tuning tests. Windows is the execution winner; inspect `jobs[].steps[].runSeconds`, then acceptance group/case durations and logs to locate setup/build cost or slow tests. Compare the same runner image, event class and cache state, retaining revision and attempt identity. Do not add parallel job durations or the two maxima to estimate elapsed time: intervals overlap, and the maxima may belong to different jobs. `parallelWallSeconds` excludes waiting before the first start but can include later jobs' queue waits within that span.
+
+This diagnosis does not change the [required-check policy](CI-RULESET.md) or establish physical, provider or owner acceptance.
+
 ## Recovery evidence
 
 | Fault | Verification path |
